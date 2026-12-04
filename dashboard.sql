@@ -1,13 +1,3 @@
--- Online school: DataLens dataset sources (PostgreSQL).
--- Execute each statement separately. Sections 1–3 are DataLens sources.
--- In DataLens, omit the terminating semicolon when adding a SQL source.
--- Public dashboard: https://datalens.yandex/tadpfzpbwq3kc?_share_link=public
-
--- 1. marketing_analytics: Last Paid Click, costs and site traffic.
--- Ratios (CPU, CPL, CPPU, ROI and conversions) are calculated in DataLens
--- after aggregation. Missing costs are not treated as zero.
--- site_visitors_count is distinct only within each date and UTM group.
--- Use the second source for distinct visitors across the selected period.
 WITH paid_sessions AS (
     SELECT
         visitor_id,
@@ -17,35 +7,6 @@ WITH paid_sessions AS (
         campaign AS utm_campaign
     FROM sessions
     WHERE medium IN ('cpc', 'cpm', 'cpa', 'youtube', 'cpp', 'tg', 'social')
-),
-
-attributed_leads AS (
-    SELECT DISTINCT ON (l.lead_id)
-        s.visitor_id,
-        s.visit_date,
-        s.utm_source,
-        s.utm_medium,
-        s.utm_campaign,
-        l.lead_id,
-        l.created_at,
-        l.amount,
-        l.status_id,
-        CASE l.closing_reason
-            WHEN 'successful_sale' THEN 'Успешная продажа'
-            WHEN 'not_realized' THEN 'Не реализовано'
-            WHEN 'in_progress' THEN 'В работе'
-        END AS closing_reason
-    FROM paid_sessions AS s
-    INNER JOIN leads AS l
-        ON
-            s.visitor_id = l.visitor_id
-            AND s.visit_date <= l.created_at
-    ORDER BY
-        l.lead_id ASC,
-        s.visit_date DESC,
-        s.utm_source ASC,
-        s.utm_medium ASC,
-        s.utm_campaign ASC
 ),
 
 last_paid_visits AS (
@@ -66,37 +27,25 @@ last_paid_visits AS (
 
 attribution AS (
     SELECT
-        visitor_id,
-        visit_date,
-        utm_source,
-        utm_medium,
-        utm_campaign,
-        lead_id,
-        created_at,
-        amount,
-        closing_reason,
-        status_id
-    FROM attributed_leads
-
-    UNION ALL
-
-    SELECT
         v.visitor_id,
         v.visit_date,
         v.utm_source,
         v.utm_medium,
         v.utm_campaign,
-        NULL AS lead_id,
-        NULL AS created_at,
-        NULL AS amount,
-        NULL AS closing_reason,
-        NULL AS status_id
+        l.lead_id,
+        l.created_at,
+        l.amount,
+        l.status_id,
+        CASE l.closing_reason
+            WHEN 'successful_sale' THEN 'Успешная продажа'
+            WHEN 'not_realized' THEN 'Не реализовано'
+            WHEN 'in_progress' THEN 'В работе'
+        END AS closing_reason
     FROM last_paid_visits AS v
-    WHERE NOT EXISTS (
-        SELECT 1
-        FROM attributed_leads AS l
-        WHERE l.visitor_id = v.visitor_id
-    )
+    LEFT JOIN leads AS l
+        ON
+            v.visitor_id = l.visitor_id
+            AND v.visit_date <= l.created_at
 ),
 
 attribution_by_day AS (
@@ -327,7 +276,6 @@ ORDER BY
     utm_medium ASC,
     utm_campaign ASC;
 
--- 2. site_traffic: session-level data for visitor and visit counts.
 SELECT
     visitor_id,
     CAST(visit_date AS DATE) AS visit_date,
@@ -337,27 +285,50 @@ SELECT
     1 AS visit_count
 FROM sessions;
 
--- 3. lead_statuses: attributed leads by date, UTM tags and closing reason.
-WITH attributed_leads AS (
-    SELECT DISTINCT ON (l.lead_id)
+WITH paid_sessions AS (
+    SELECT
+        visitor_id,
+        visit_date,
+        source AS utm_source,
+        medium AS utm_medium,
+        campaign AS utm_campaign
+    FROM sessions
+    WHERE medium IN ('cpc', 'cpm', 'cpa', 'youtube', 'cpp', 'tg', 'social')
+),
+
+last_paid_visits AS (
+    SELECT DISTINCT ON (visitor_id)
+        visitor_id,
+        visit_date,
+        utm_source,
+        utm_medium,
+        utm_campaign
+    FROM paid_sessions
+    ORDER BY
+        visitor_id ASC,
+        visit_date DESC NULLS LAST,
+        utm_source ASC,
+        utm_medium ASC,
+        utm_campaign ASC
+),
+
+attributed_leads AS (
+    SELECT
+        v.visitor_id,
+        v.visit_date,
+        v.utm_source,
+        v.utm_medium,
+        v.utm_campaign,
         l.lead_id,
-        s.visit_date,
-        s.source AS utm_source,
-        s.medium AS utm_medium,
-        s.campaign AS utm_campaign,
+        l.created_at,
+        l.amount,
+        l.status_id,
         l.closing_reason
-    FROM sessions AS s
+    FROM last_paid_visits AS v
     INNER JOIN leads AS l
         ON
-            s.visitor_id = l.visitor_id
-            AND s.visit_date <= l.created_at
-    WHERE s.medium IN ('cpc', 'cpm', 'cpa', 'youtube', 'cpp', 'tg', 'social')
-    ORDER BY
-        l.lead_id ASC,
-        s.visit_date DESC,
-        s.source ASC,
-        s.medium ASC,
-        s.campaign ASC
+            v.visitor_id = l.visitor_id
+            AND v.visit_date <= l.created_at
 )
 
 SELECT
@@ -380,8 +351,6 @@ GROUP BY
     a.utm_campaign,
     a.closing_reason;
 
-
--- 4. June: overall, channel and campaign metrics for the presentation.
 WITH paid_sessions AS (
     SELECT
         visitor_id,
@@ -391,35 +360,6 @@ WITH paid_sessions AS (
         campaign AS utm_campaign
     FROM sessions
     WHERE medium IN ('cpc', 'cpm', 'cpa', 'youtube', 'cpp', 'tg', 'social')
-),
-
-attributed_leads AS (
-    SELECT DISTINCT ON (l.lead_id)
-        s.visitor_id,
-        s.visit_date,
-        s.utm_source,
-        s.utm_medium,
-        s.utm_campaign,
-        l.lead_id,
-        l.created_at,
-        l.amount,
-        l.status_id,
-        CASE l.closing_reason
-            WHEN 'successful_sale' THEN 'Успешная продажа'
-            WHEN 'not_realized' THEN 'Не реализовано'
-            WHEN 'in_progress' THEN 'В работе'
-        END AS closing_reason
-    FROM paid_sessions AS s
-    INNER JOIN leads AS l
-        ON
-            s.visitor_id = l.visitor_id
-            AND s.visit_date <= l.created_at
-    ORDER BY
-        l.lead_id ASC,
-        s.visit_date DESC,
-        s.utm_source ASC,
-        s.utm_medium ASC,
-        s.utm_campaign ASC
 ),
 
 last_paid_visits AS (
@@ -440,37 +380,25 @@ last_paid_visits AS (
 
 attribution AS (
     SELECT
-        visitor_id,
-        visit_date,
-        utm_source,
-        utm_medium,
-        utm_campaign,
-        lead_id,
-        created_at,
-        amount,
-        closing_reason,
-        status_id
-    FROM attributed_leads
-
-    UNION ALL
-
-    SELECT
         v.visitor_id,
         v.visit_date,
         v.utm_source,
         v.utm_medium,
         v.utm_campaign,
-        NULL AS lead_id,
-        NULL AS created_at,
-        NULL AS amount,
-        NULL AS closing_reason,
-        NULL AS status_id
+        l.lead_id,
+        l.created_at,
+        l.amount,
+        l.status_id,
+        CASE l.closing_reason
+            WHEN 'successful_sale' THEN 'Успешная продажа'
+            WHEN 'not_realized' THEN 'Не реализовано'
+            WHEN 'in_progress' THEN 'В работе'
+        END AS closing_reason
     FROM last_paid_visits AS v
-    WHERE NOT EXISTS (
-        SELECT 1
-        FROM attributed_leads AS l
-        WHERE l.visitor_id = v.visitor_id
-    )
+    LEFT JOIN leads AS l
+        ON
+            v.visitor_id = l.visitor_id
+            AND v.visit_date <= l.created_at
 ),
 
 attribution_by_day AS (
@@ -744,8 +672,6 @@ ORDER BY
     utm_medium ASC,
     utm_campaign ASC;
 
-
--- 5. Time to lead creation, in days (not time to deal closing).
 WITH paid_sessions AS (
     SELECT
         visitor_id,
@@ -757,33 +683,39 @@ WITH paid_sessions AS (
     WHERE medium IN ('cpc', 'cpm', 'cpa', 'youtube', 'cpp', 'tg', 'social')
 ),
 
+last_paid_visits AS (
+    SELECT DISTINCT ON (visitor_id)
+        visitor_id,
+        visit_date,
+        utm_source,
+        utm_medium,
+        utm_campaign
+    FROM paid_sessions
+    ORDER BY
+        visitor_id ASC,
+        visit_date DESC NULLS LAST,
+        utm_source ASC,
+        utm_medium ASC,
+        utm_campaign ASC
+),
+
 attributed_leads AS (
-    SELECT DISTINCT ON (l.lead_id)
-        s.visitor_id,
-        s.visit_date,
-        s.utm_source,
-        s.utm_medium,
-        s.utm_campaign,
+    SELECT
+        v.visitor_id,
+        v.visit_date,
+        v.utm_source,
+        v.utm_medium,
+        v.utm_campaign,
         l.lead_id,
         l.created_at,
         l.amount,
         l.status_id,
-        CASE l.closing_reason
-            WHEN 'successful_sale' THEN 'Успешная продажа'
-            WHEN 'not_realized' THEN 'Не реализовано'
-            WHEN 'in_progress' THEN 'В работе'
-        END AS closing_reason
-    FROM paid_sessions AS s
+        l.closing_reason
+    FROM last_paid_visits AS v
     INNER JOIN leads AS l
         ON
-            s.visitor_id = l.visitor_id
-            AND s.visit_date <= l.created_at
-    ORDER BY
-        l.lead_id ASC,
-        s.visit_date DESC,
-        s.utm_source ASC,
-        s.utm_medium ASC,
-        s.utm_campaign ASC
+            v.visitor_id = l.visitor_id
+            AND v.visit_date <= l.created_at
 ),
 
 lead_delays AS (
@@ -819,8 +751,6 @@ SELECT
         AS p90_days_successful_leads
 FROM delay_summary;
 
-
--- 6. Empirical cumulative distribution of time to lead creation.
 WITH paid_sessions AS (
     SELECT
         visitor_id,
@@ -832,33 +762,39 @@ WITH paid_sessions AS (
     WHERE medium IN ('cpc', 'cpm', 'cpa', 'youtube', 'cpp', 'tg', 'social')
 ),
 
+last_paid_visits AS (
+    SELECT DISTINCT ON (visitor_id)
+        visitor_id,
+        visit_date,
+        utm_source,
+        utm_medium,
+        utm_campaign
+    FROM paid_sessions
+    ORDER BY
+        visitor_id ASC,
+        visit_date DESC NULLS LAST,
+        utm_source ASC,
+        utm_medium ASC,
+        utm_campaign ASC
+),
+
 attributed_leads AS (
-    SELECT DISTINCT ON (l.lead_id)
-        s.visitor_id,
-        s.visit_date,
-        s.utm_source,
-        s.utm_medium,
-        s.utm_campaign,
+    SELECT
+        v.visitor_id,
+        v.visit_date,
+        v.utm_source,
+        v.utm_medium,
+        v.utm_campaign,
         l.lead_id,
         l.created_at,
         l.amount,
         l.status_id,
-        CASE l.closing_reason
-            WHEN 'successful_sale' THEN 'Успешная продажа'
-            WHEN 'not_realized' THEN 'Не реализовано'
-            WHEN 'in_progress' THEN 'В работе'
-        END AS closing_reason
-    FROM paid_sessions AS s
+        l.closing_reason
+    FROM last_paid_visits AS v
     INNER JOIN leads AS l
         ON
-            s.visitor_id = l.visitor_id
-            AND s.visit_date <= l.created_at
-    ORDER BY
-        l.lead_id ASC,
-        s.visit_date DESC,
-        s.utm_source ASC,
-        s.utm_medium ASC,
-        s.utm_campaign ASC
+            v.visitor_id = l.visitor_id
+            AND v.visit_date <= l.created_at
 ),
 
 lead_delays AS (
@@ -883,31 +819,62 @@ CROSS JOIN lead_delays AS d
 GROUP BY g.day_number
 ORDER BY g.day_number;
 
+WITH paid_sessions AS (
+    SELECT
+        visitor_id,
+        visit_date,
+        source AS utm_source,
+        medium AS utm_medium,
+        campaign AS utm_campaign
+    FROM sessions
+    WHERE medium IN ('cpc', 'cpm', 'cpa', 'youtube', 'cpp', 'tg', 'social')
+),
 
--- 7. Attribution coverage and concentration on the first day.
-WITH lead_visits AS (
+last_paid_visits AS (
+    SELECT DISTINCT ON (visitor_id)
+        visitor_id,
+        visit_date,
+        utm_source,
+        utm_medium,
+        utm_campaign
+    FROM paid_sessions
+    ORDER BY
+        visitor_id ASC,
+        visit_date DESC NULLS LAST,
+        utm_source ASC,
+        utm_medium ASC,
+        utm_campaign ASC
+),
+
+lead_visits AS (
     SELECT
         l.lead_id,
         l.status_id,
         l.amount,
+        v.visit_date AS last_paid_visit,
+        l.created_at,
         MAX(s.visit_date) AS last_visit,
         MAX(s.visit_date) FILTER (
             WHERE s.medium IN (
                 'cpc', 'cpm', 'cpa', 'youtube', 'cpp', 'tg', 'social'
             )
-        ) AS last_paid_visit
+        ) AS last_prior_paid_visit
     FROM leads AS l
     LEFT JOIN sessions AS s
         ON
             l.visitor_id = s.visitor_id
             AND l.created_at >= s.visit_date
+    LEFT JOIN last_paid_visits AS v
+        ON l.visitor_id = v.visitor_id
     WHERE
         l.created_at >= DATE '2023-06-01'
         AND l.created_at < DATE '2023-07-01'
     GROUP BY
         l.lead_id,
         l.status_id,
-        l.amount
+        l.amount,
+        v.visit_date,
+        l.created_at
 ),
 
 classified AS (
@@ -917,7 +884,8 @@ classified AS (
         amount,
         CASE
             WHEN last_visit IS NULL THEN 'no_prior_visits'
-            WHEN last_paid_visit IS NULL THEN 'no_paid_visits'
+            WHEN last_prior_paid_visit IS NULL THEN 'no_paid_visits'
+            WHEN last_paid_visit > created_at THEN 'later_paid_visit'
             WHEN CAST(last_paid_visit AS DATE) = DATE '2023-06-01'
                 THEN 'first_day'
             ELSE 'other_paid_days'
@@ -934,8 +902,6 @@ FROM classified
 GROUP BY category
 ORDER BY leads_count DESC;
 
-
--- 8. Independent check of audience totals.
 SELECT
     COUNT(*) AS visits_count,
     COUNT(DISTINCT visitor_id) AS unique_visitors
@@ -945,7 +911,6 @@ WHERE
     AND visit_date < DATE '2023-07-01';
 
 
--- 9. Correlation diagnostics. Organic-only values require a live check.
 WITH daily_sessions AS (
     SELECT
         CAST(visit_date AS DATE) AS event_date,
@@ -1002,7 +967,6 @@ LEFT JOIN daily_costs AS c
     ON s.event_date = c.event_date;
 
 
--- 10. Independent check of advertising costs.
 SELECT
     'yandex' AS utm_source,
     COUNT(*) AS records_count,
@@ -1024,7 +988,6 @@ WHERE
     AND campaign_date < DATE '2023-07-01';
 
 
--- 11. Daily session and lead creation counts (not actual closing dates).
 WITH daily_sessions AS (
     SELECT
         CAST(visit_date AS DATE) AS event_date,
